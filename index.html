@@ -74,10 +74,22 @@
     </form>
   </dialog>
 
+  <dialog id="goalsDlg">
+    <form id="goalsForm">
+      <h2 id="goalsTitle">Goals</h2>
+      <p class="muted small" id="goalsSub"></p>
+      <div id="goalsFields"></div>
+      <p class="err" id="goalsErr"></p>
+      <div class="row">
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="primary">Save goals</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" role="status" hidden></div>
 
   <script src="config.js"></script>
-  <script src="plan.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

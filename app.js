@@ -2,80 +2,74 @@
   'use strict';
 
   const CFG = window.APP_CONFIG || {};
-  const PLAN = window.PLAN;
 
-  const ITEMS = [
-    { key: 'run',     label: 'Run' },
-    { key: 'core',    label: 'Core' },
-    { key: 'drills',  label: 'Form drills' },
-    { key: 'strides', label: 'Strides' },
-    { key: 'lifting', label: 'Lifting' },
-    { key: 'xt',      label: 'Cross-training' },
+  // Day-count categories. `goal` = the field name in the goals table.
+  const CATS = [
+    { key: 'core',    goal: 'core',     label: 'Core' },
+    { key: 'run',     goal: 'run',      label: 'Run' },
+    { key: 'drills',  goal: 'drills',   label: 'Form drills' },
+    { key: 'strides', goal: 'strides',  label: 'Strides' },
+    { key: 'lifting', goal: 'lifting',  label: 'Lifting' },
+    { key: 'xt',      goal: 'xt',       label: 'Cross-training' },
+    { key: 'workout', goal: 'workouts', label: 'Workout', weekly: true },
   ];
   const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const ERRORS = {
     bad_pin: 'Wrong PIN.',
     locked: 'Too many wrong PINs. Try again in 10 minutes.',
     future: "You can't log future days.",
+    preseason: 'Training hasn’t started yet.',
     bad_item: 'Unknown item.',
+    bad_miles: 'Miles must be between 0 and 100.',
     invalid: 'PIN must be 4 digits.',
+    week_over: 'That week is over, so its goals are locked.',
+    too_early: 'You can only set goals for this week and next week.',
+    bad_week: 'Not a valid week.',
+    bad_goals: 'Goals out of range (days 0–7, miles 0–300).',
   };
 
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  // ---------- Dates (local time, 'YYYY-MM-DD' strings) ----------
+  // ---------- Dates (local, 'YYYY-MM-DD') ----------
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
   const today = () => ymd(new Date());
-  const fmt = (s, opts) => parse(s).toLocaleDateString(undefined, opts);
-  const weekDays = (w) => Array.from({ length: 7 }, (_, i) => addDays(w.start, i));
-  const weekEnd = (w) => addDays(w.start, 6);
-
-  PLAN.weeks.forEach((w, i) => { if (!w.id) w.id = 'week' + (i + 1); });
+  const mondayOf = (s) => addDays(s, -((parse(s).getDay() + 6) % 7));
+  const fmt = (s, o) => parse(s).toLocaleDateString(undefined, o);
+  const weekDays = (w) => Array.from({ length: 7 }, (_, i) => addDays(w, i));
+  const SHORT = { month: 'short', day: 'numeric' };
 
   // ---------- State ----------
   const state = {
-    people: [],
-    logs: new Map(),   // personId -> Map(day -> Set(item))
-    me: loadMe(),      // { id, pin }
+    me: loadMe(),            // { id, pin }
     view: location.hash === '#board' ? 'board' : 'log',
-    weekIdx: 0,
+    people: [],
+    season: null,            // { season_start, season_end, today }
+    board: null,
+    boardAt: null,
+    week: null,              // Monday 'YYYY-MM-DD'
     day: null,
-    lastToday: today(),
-    loaded: false,
+    data: null,              // my_week() result for state.week
     pending: 0,
-    updatedAt: null,
   };
 
-  function loadMe() {
-    try { return JSON.parse(localStorage.getItem('wl_me')); } catch { return null; }
-  }
+  function loadMe() { try { return JSON.parse(localStorage.getItem('wl_me')); } catch { return null; } }
   function saveMe() {
     if (state.me) localStorage.setItem('wl_me', JSON.stringify(state.me));
     else localStorage.removeItem('wl_me');
   }
   const myName = () => state.people.find((p) => p.id === state.me?.id)?.name || '';
 
-  const has = (p, d, item) => state.logs.get(p)?.get(d)?.has(item) || false;
-  function setLocal(p, d, item, on) {
-    if (!state.logs.has(p)) state.logs.set(p, new Map());
-    const m = state.logs.get(p);
-    if (!m.has(d)) m.set(d, new Set());
-    if (on) m.get(d).add(item); else m.get(d).delete(item);
-  }
-  const anyLogged = (p, d) => (state.logs.get(p)?.get(d)?.size || 0) > 0;
-
-  // ---------- Supabase REST ----------
+  // ---------- Supabase ----------
   const configured = !!(CFG.SUPABASE_URL && CFG.SUPABASE_KEY &&
     !CFG.SUPABASE_URL.includes('YOUR-') && !CFG.SUPABASE_KEY.includes('YOUR-'));
 
   async function api(path, opts = {}) {
     const headers = { apikey: CFG.SUPABASE_KEY, 'Content-Type': 'application/json' };
-    // Legacy anon keys are JWTs and also go in Authorization; new sb_publishable_ keys don't.
     if (!CFG.SUPABASE_KEY.startsWith('sb_')) headers.Authorization = 'Bearer ' + CFG.SUPABASE_KEY;
     const res = await fetch(CFG.SUPABASE_URL.replace(/\/+$/, '') + '/rest/v1/' + path, { ...opts, headers });
     const text = await res.text();
@@ -84,90 +78,70 @@
     if (!res.ok) throw new Error((data && data.message) || `Server error (${res.status})`);
     return data;
   }
-  const rpc = (fn, args) => api('rpc/' + fn, { method: 'POST', body: JSON.stringify(args) });
+  const rpc = (fn, args = {}) => api('rpc/' + fn, { method: 'POST', body: JSON.stringify(args) });
+  const auth = () => ({ p_person: state.me.id, p_pin: state.me.pin });
 
-  async function fetchLogs() {
-    const first = PLAN.weeks[0].start;
-    const last = weekEnd(PLAN.weeks[PLAN.weeks.length - 1]);
-    const out = [];
-    for (let off = 0; ; off += 1000) {
-      const page = await api(`logs?select=person_id,day,item&day=gte.${first}&day=lte.${last}` +
-        `&order=day.asc,person_id.asc,item.asc&limit=1000&offset=${off}`);
-      out.push(...page);
-      if (page.length < 1000) break;
-    }
-    return out;
+  class AppError extends Error { constructor(code) { super(ERRORS[code] || code); this.code = code; } }
+  async function call(fn, args) {
+    const r = await rpc(fn, { ...auth(), ...args });
+    if (r !== 'ok') throw new AppError(r);
   }
 
-  async function refresh() {
-    if (state.pending) return;
+  function authFailed(code) {
+    if (code !== 'bad_pin') return false;
+    state.me = null; state.data = null; saveMe();
+    toast('Your PIN changed. Please log in again.');
+    render();
+    return true;
+  }
+
+  // ---------- Loading ----------
+  async function loadBoard() {
     try {
-      const [people, logs] = await Promise.all([api('people?select=id,name&order=sort.asc,name.asc'), fetchLogs()]);
-      if (state.pending) return; // a toggle started meanwhile; don't clobber it
-      state.people = people;
-      state.logs = new Map();
-      for (const r of logs) setLocal(r.person_id, r.day, r.item, true);
-      state.loaded = true;
-      state.updatedAt = new Date();
-      if (state.me && !people.some((p) => p.id === state.me.id)) { state.me = null; saveMe(); }
+      const rows = await rpc('leaderboard');
+      state.board = rows;
+      state.boardAt = new Date();
       banner('');
-    } catch (e) {
-      banner("Couldn't reach the server: " + e.message);
-    }
+    } catch (e) { banner("Couldn't reach the server: " + e.message); }
+  }
+
+  async function loadWeek() {
+    if (!state.me || !state.week) return;
+    const wk = state.week;
+    try {
+      const r = await rpc('my_week', { ...auth(), p_week: wk });
+      if (wk !== state.week || state.pending) return; // user moved on / a save is in flight
+      if (r.status !== 'ok') { if (!authFailed(r.status)) toast(ERRORS[r.status] || r.status); return; }
+      r.logSet = new Set(r.logs.map((l) => l.day + '|' + l.item));
+      r.milesMap = Object.fromEntries(r.miles.map((m) => [m.day, Number(m.miles)]));
+      state.data = r;
+      banner('');
+    } catch (e) { banner("Couldn't reach the server: " + e.message); }
+  }
+
+  async function refreshAll() {
+    await Promise.all([loadBoard(), loadWeek()]);
+    const a = document.activeElement;
+    if (a && a.tagName === 'INPUT' && a.closest('main')) return; // don't wipe a field mid-typing
     render();
   }
 
-  // ---------- Scoring ----------
-  function targetsFor(pid, w) {
-    const o = (PLAN.overrides || {})[pid] || {};
-    return { ...PLAN.defaultTargets, ...(w.targets || {}), ...(o.all || {}), ...(o[w.id] || {}) };
+  // ---------- Week navigation ----------
+  const minWeek = () => state.season.season_start;
+  function maxWeek() {
+    let m = addDays(mondayOf(today()), 7); // can plan next week
+    if (state.season.season_end) { const e = mondayOf(state.season.season_end); if (e < m) m = e; }
+    return m < minWeek() ? minWeek() : m;
   }
-
-  function scoreWeek(pid, w, t = today()) {
-    const days = weekDays(w);
-    const over = t > weekEnd(w);
-    const tg = targetsFor(pid, w);
-    let earned = 0, missed = 0;
-    for (const it of ITEMS) {
-      const n = tg[it.key] || 0;
-      if (!n) continue;
-      const done = Math.min(days.filter((d) => has(pid, d, it.key)).length, n);
-      earned += done;
-      if (n >= 7) missed += days.filter((d) => d < t && !has(pid, d, it.key)).length; // daily: live
-      else if (over) missed += n - done;                                               // weekly: at week end
-    }
-    for (const wo of w.workouts || []) {
-      if (days.some((d) => has(pid, d, wo.id))) earned++;
-      else if (over) missed++;
-    }
-    return { earned, missed, net: earned - missed };
-  }
-
-  function scoreTotal(pid) {
+  function selectWeek(w) {
+    if (w < minWeek()) w = minWeek();
+    if (w > maxWeek()) w = maxWeek();
+    state.week = w;
     const t = today();
-    let earned = 0, missed = 0;
-    for (const w of PLAN.weeks) {
-      if (w.start > t) continue;
-      const s = scoreWeek(pid, w, t);
-      earned += s.earned; missed += s.missed;
-    }
-    return { earned, missed, net: earned - missed };
+    state.day = t >= w && t <= addDays(w, 6) ? t : t < w ? w : addDays(w, 6);
+    state.data = null;
   }
-
-  const signed = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
-
-  // ---------- Position (which week/day is shown) ----------
-  function initPosition() {
-    const t = today();
-    let i = PLAN.weeks.findIndex((w) => t >= w.start && t <= weekEnd(w));
-    if (i < 0) i = t < PLAN.weeks[0].start ? 0 : PLAN.weeks.length - 1;
-    selectWeek(i);
-  }
-  function selectWeek(i) {
-    state.weekIdx = i;
-    const w = PLAN.weeks[i], t = today();
-    state.day = t >= w.start && t <= weekEnd(w) ? t : t < w.start ? w.start : weekEnd(w);
-  }
+  const weekNum = (w) => Math.round((parse(w) - parse(minWeek())) / 864e5 / 7) + 1;
 
   // ---------- Rendering ----------
   function render() {
@@ -178,9 +152,13 @@
     if (state.view === 'log') renderLog(); else renderBoard();
   }
 
-  function itemRow({ key, label, sub, on, disabled, workout, complete }) {
+  const signed = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
+  const has = (d, item) => state.data.logSet.has(d + '|' + item);
+  const fmtMi = (n) => (Math.round(n * 10) / 10).toString();
+
+  function itemRow({ key, label, sub, on, disabled, complete }) {
     return `<button class="item ${on ? 'on' : ''} ${complete ? 'complete' : ''}" data-item="${esc(key)}"
-      ${workout ? 'data-workout="1"' : ''} ${disabled ? 'disabled' : ''} aria-pressed="${on}">
+      ${disabled ? 'disabled' : ''} aria-pressed="${on}">
       <span class="txt"><span class="name">${esc(label)}</span><span class="sub">${esc(sub)}</span></span>
       <span class="check" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
     </button>`;
@@ -191,150 +169,244 @@
     if (!state.me) {
       el.innerHTML = `<div class="empty">
         <div class="snow">❄</div>
-        <p>Log in to record your training.</p>
+        <p>Log in to set your goals and log training.</p>
         <button class="primary" id="goLogin">Log in</button>
-        <p class="muted">Or check the <a href="#" id="goBoard">leaderboard</a>.</p>
+        <p class="muted">Or check the <a href="#board" id="goBoard">leaderboard</a>.</p>
       </div>`;
       $('#goLogin').onclick = openLogin;
       $('#goBoard').onclick = (e) => { e.preventDefault(); state.view = 'board'; render(); };
       return;
     }
-    if (!state.loaded) { el.innerHTML = `<div class="empty"><p class="muted">Loading…</p></div>`; return; }
+    if (!state.season || !state.week) { el.innerHTML = `<div class="empty"><p class="muted">Loading…</p></div>`; return; }
 
-    const pid = state.me.id, t = today();
-    const w = PLAN.weeks[state.weekIdx], days = weekDays(w);
-    const tg = targetsFor(pid, w);
-    const sc = scoreWeek(pid, w, t);
-    const future = state.day > t;
-    const short = { month: 'short', day: 'numeric' };
-
+    const t = today(), w = state.week, days = weekDays(w), wEnd = addDays(w, 6);
     let h = `
       <div class="weeknav">
-        <button class="icon" id="prevW" ${state.weekIdx === 0 ? 'disabled' : ''} aria-label="Previous week">‹</button>
-        <div class="wk"><div class="title">${esc(w.label)}</div>
-          <div class="sub">${fmt(w.start, short)} – ${fmt(weekEnd(w), short)}</div></div>
-        <button class="icon" id="nextW" ${state.weekIdx === PLAN.weeks.length - 1 ? 'disabled' : ''} aria-label="Next week">›</button>
-      </div>
-      <div class="days">${days.map((d, i) => `
-        <button class="day ${d === state.day ? 'sel' : ''} ${d === t ? 'today' : ''} ${anyLogged(pid, d) ? 'dot' : ''}"
-          data-day="${d}" ${d > t ? 'data-future="1"' : ''}>
-          <span>${DAY_NAMES[i]}</span><b>${parse(d).getDate()}</b></button>`).join('')}
-      </div>
-      <div class="score">
-        <div><span class="big">${signed(sc.net)}</span><span class="lbl">pts this week</span></div>
-        <div class="pm"><span class="plus">+${sc.earned}</span><span class="minus">−${sc.missed}</span></div>
+        <button class="icon" id="prevW" ${w <= minWeek() ? 'disabled' : ''} aria-label="Previous week">‹</button>
+        <div class="wk"><div class="title">Week ${weekNum(w)}</div>
+          <div class="sub">${fmt(w, SHORT)} – ${fmt(wEnd, SHORT)}</div></div>
+        <button class="icon" id="nextW" ${w >= maxWeek() ? 'disabled' : ''} aria-label="Next week">›</button>
       </div>`;
 
-    if (t < PLAN.weeks[0].start) h += `<p class="note">Training starts ${fmt(PLAN.weeks[0].start, { weekday: 'long', month: 'short', day: 'numeric' })}.</p>`;
+    const d = state.data;
+    if (!d) {
+      el.innerHTML = h + `<div class="empty"><p class="muted">Loading…</p></div>`;
+      wireNav();
+      return;
+    }
+
+    h += `<div class="days">${days.map((x, i) => {
+      const logged = [...d.logSet].some((k) => k.startsWith(x + '|')) || d.milesMap[x];
+      return `<button class="day ${x === state.day ? 'sel' : ''} ${x === t ? 'today' : ''} ${logged ? 'dot' : ''}"
+        data-day="${x}" ${x > t ? 'data-future="1"' : ''}><span>${DAY_NAMES[i]}</span><b>${parse(x).getDate()}</b></button>`;
+    }).join('')}</div>`;
+
+    h += `<div class="score">
+        <div><span class="big">${signed(d.earned - d.missed)}</span><span class="lbl">pts this week</span></div>
+        <div class="pm"><span class="plus">+${d.earned}</span><span class="minus">−${d.missed}</span></div>
+      </div>`;
+
+    // Goals card
+    const g = d.goals;
+    const editable = wEnd >= t;
+    const inherited = g && d.goals_from !== w;
+    if (!g) {
+      h += `<div class="goals empty-goals">
+          <div><b>No goals set${editable ? ' yet' : ''}</b>
+          <div class="sub">${editable ? 'Copy your weekly targets from your plan. Points are scored against them.' : 'No points this week.'}</div></div>
+          ${editable ? '<button class="primary" id="editGoals">Set goals</button>' : ''}
+        </div>`;
+    } else {
+      const parts = CATS.filter((c) => g[c.goal] > 0).map((c) => `${c.label} ${g[c.goal]}`);
+      if (g.mileage > 0) parts.push(`${fmtMi(g.mileage)} mi`);
+      h += `<div class="goals">
+          <div><b>Goals${inherited ? ' <span class="tag">from last week</span>' : ''}</b>
+          <div class="sub">${parts.length ? esc(parts.join(' · ')) : 'All zero'}</div></div>
+          ${editable ? '<button class="ghost small-btn" id="editGoals">Edit</button>' : '<span class="tag">locked</span>'}
+        </div>`;
+    }
+
+    const future = state.day > t;
+    const pre = state.day < minWeek();
+    if (pre) h += `<p class="note">Training starts ${fmt(minWeek(), { weekday: 'long', month: 'short', day: 'numeric' })}.</p>`;
     else if (future) h += `<p class="note">This day hasn't happened yet.</p>`;
 
-    h += `<h3>${state.day === t ? 'Today · ' : ''}${fmt(state.day, { weekday: 'long', month: 'short', day: 'numeric' })}</h3><div class="list">`;
-    for (const it of ITEMS) {
-      const n = tg[it.key] || 0;
-      if (!n) continue;
-      const cnt = days.filter((d) => has(pid, d, it.key)).length;
-      h += itemRow({
-        key: it.key, label: it.label,
-        sub: n >= 7 ? `${cnt}/7 · every day` : `${Math.min(cnt, n)}/${n} this week${cnt > n ? ' (target hit)' : ''}`,
-        on: has(pid, state.day, it.key), disabled: future, complete: cnt >= n,
-      });
-    }
-    h += `</div>`;
-
-    if (w.workouts && w.workouts.length) {
-      h += `<h3>Workouts this week</h3><div class="list">`;
-      for (const wo of w.workouts) {
-        const doneDays = days.filter((d) => has(pid, d, wo.id));
-        const on = doneDays.length > 0;
-        const sub = !on ? 'Not done yet'
-          : doneDays.includes(state.day) ? 'Done this day'
-          : `Done ${fmt(doneDays[0], { weekday: 'long' })}`;
-        h += itemRow({ key: wo.id, label: wo.name, sub, on, disabled: future && !on, workout: true, complete: on });
+    if (g) {
+      h += `<h3>${state.day === t ? 'Today · ' : ''}${fmt(state.day, { weekday: 'long', month: 'short', day: 'numeric' })}</h3><div class="list">`;
+      let any = false;
+      for (const c of CATS) {
+        const n = g[c.goal] || 0;
+        if (!n) continue;
+        any = true;
+        const cnt = days.filter((x) => has(x, c.key)).length;
+        const sub = n >= 7 && !c.weekly ? `${cnt}/7 · every day` : `${Math.min(cnt, n)}/${n} this week`;
+        h += itemRow({ key: c.key, label: c.label, sub, on: has(state.day, c.key), disabled: future || pre, complete: cnt >= n });
       }
+      // Miles
+      const weekMiles = days.reduce((s, x) => s + (d.milesMap[x] || 0), 0);
+      const mg = Number(g.mileage) || 0;
+      const pct = mg ? Math.min(100, (weekMiles / mg) * 100) : 0;
+      h += `<div class="item miles ${mg && weekMiles >= mg ? 'complete' : ''}">
+          <span class="txt"><span class="name">Miles</span>
+            <span class="sub">${fmtMi(weekMiles)}${mg ? ` / ${fmtMi(mg)} mi this week` : ' mi this week'}</span>
+            ${mg ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}</span>
+          <input id="milesIn" type="number" inputmode="decimal" min="0" max="100" step="0.1" placeholder="0"
+            value="${d.milesMap[state.day] ? fmtMi(d.milesMap[state.day]) : ''}" ${future || pre ? 'disabled' : ''} aria-label="Miles today">
+        </div>`;
+      if (!any && !mg) h += `<p class="note">All your goals are zero. Tap Edit to add some.</p>`;
       h += `</div>`;
     }
-    if (w.notes) h += `<p class="note">${esc(w.notes)}</p>`;
 
     el.innerHTML = h;
-    $('#prevW').onclick = () => { selectWeek(state.weekIdx - 1); render(); };
-    $('#nextW').onclick = () => { selectWeek(state.weekIdx + 1); render(); };
+    wireNav();
     el.querySelectorAll('.day').forEach((b) => b.onclick = () => { state.day = b.dataset.day; render(); });
-    el.querySelectorAll('.item').forEach((b) => b.onclick = () => toggle(b.dataset.item, !!b.dataset.workout));
+    el.querySelectorAll('.item[data-item]').forEach((b) => b.onclick = () => toggle(b.dataset.item));
+    const eg = $('#editGoals'); if (eg) eg.onclick = openGoals;
+    const mi = $('#milesIn');
+    if (mi) {
+      mi.addEventListener('change', () => saveMiles(mi.value));
+      mi.addEventListener('keydown', (e) => { if (e.key === 'Enter') mi.blur(); });
+    }
+  }
+
+  function wireNav() {
+    $('#prevW').onclick = () => { selectWeek(addDays(state.week, -7)); render(); loadWeek().then(render); };
+    $('#nextW').onclick = () => { selectWeek(addDays(state.week, 7)); render(); loadWeek().then(render); };
   }
 
   function renderBoard() {
     const el = $('#view-board');
-    if (!state.loaded) { el.innerHTML = `<div class="empty"><p class="muted">Loading…</p></div>`; return; }
-    const rows = state.people.map((p) => ({ ...p, ...scoreTotal(p.id) }))
-      .sort((a, b) => b.net - a.net || a.missed - b.missed || a.name.localeCompare(b.name));
+    if (!state.board) { el.innerHTML = `<div class="empty"><p class="muted">Loading…</p></div>`; return; }
+    const rows = [...state.board].sort((a, b) => b.total - a.total || b.this_week - a.this_week ||
+      a.display_name.localeCompare(b.display_name));
     let rank = 0, prev = null;
-    rows.forEach((r, i) => { if (r.net !== prev) { rank = i + 1; prev = r.net; } r.rank = rank; });
+    rows.forEach((r, i) => { if (r.total !== prev) { rank = i + 1; prev = r.total; } r.rank = rank; });
 
-    const t = today();
-    const cur = PLAN.weeks.find((w) => t >= w.start && t <= weekEnd(w));
-    const sub = t < PLAN.weeks[0].start
-      ? `Starts ${fmt(PLAN.weeks[0].start, { weekday: 'short', month: 'short', day: 'numeric' })}`
-      : cur ? `${cur.label} in progress` : 'Final standings';
+    const t = today(), s = state.season;
+    const sub = s && t < s.season_start
+      ? `Starts ${fmt(s.season_start, { weekday: 'short', month: 'short', day: 'numeric' })}`
+      : s ? `Week ${weekNum(mondayOf(t))}` : '';
 
     el.innerHTML = `
       <div class="boardhead">
-        <div><h2>${esc(PLAN.season || 'Standings')}</h2><div class="sub">${esc(sub)}</div></div>
+        <div><h2>Standings</h2><div class="sub">${esc(sub)}</div></div>
         <button class="icon" id="refreshBtn" aria-label="Refresh">↻</button>
       </div>
+      <div class="board-cols"><span>Name</span><span>Week</span><span>Total</span></div>
       <ol class="board">${rows.map((r) => `
-        <li class="${r.id === state.me?.id ? 'me' : ''} ${r.rank <= 3 && r.net > 0 ? 'r' + r.rank : ''}">
+        <li class="${r.pid === state.me?.id ? 'me' : ''} ${r.rank <= 3 && r.total > 0 ? 'r' + r.rank : ''}">
           <span class="rank">${r.rank}</span>
-          <span class="who">${esc(r.name)}</span>
-          <span class="pm"><span class="plus">+${r.earned}</span><span class="minus">−${r.missed}</span></span>
-          <span class="pts">${signed(r.net)}</span>
+          <span class="who">${esc(r.display_name)}</span>
+          <span class="wk ${r.this_week > 0 ? 'plus' : r.this_week < 0 ? 'minus' : ''}">${signed(r.this_week)}</span>
+          <span class="pts">${signed(r.total)}</span>
         </li>`).join('')}
       </ol>
       ${rows.length ? '' : '<p class="muted center">No one here yet.</p>'}
-      <p class="muted center small">Updated ${state.updatedAt ? state.updatedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</p>`;
-    $('#refreshBtn').onclick = refresh;
+      <p class="muted center small">Updated ${state.boardAt ? state.boardAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</p>`;
+    $('#refreshBtn').onclick = () => loadBoard().then(render);
   }
 
   // ---------- Actions ----------
-  async function toggle(item, isWorkout) {
-    const pid = state.me.id;
-    const w = PLAN.weeks[state.weekIdx];
-    let changes;
-    if (isWorkout) {
-      const doneDays = weekDays(w).filter((d) => has(pid, d, item));
-      changes = doneDays.length ? doneDays.map((d) => ({ day: d, done: false }))
-                                : [{ day: state.day, done: true }];
-    } else {
-      changes = [{ day: state.day, done: !has(pid, state.day, item) }];
-    }
-    if (changes.some((c) => c.done && c.day > today())) return;
-
-    changes.forEach((c) => setLocal(pid, c.day, item, c.done));
+  async function mutate(optimistic, revert, work) {
+    optimistic();
     state.pending++;
     render();
-    if (navigator.vibrate) navigator.vibrate(10);
     try {
-      for (const c of changes) {
-        const r = await rpc('set_log', { p_person: pid, p_pin: state.me.pin, p_day: c.day, p_item: item, p_done: c.done });
-        if (r !== 'ok') {
-          const err = new Error(ERRORS[r] || r);
-          err.code = r;
-          throw err;
-        }
-      }
+      await work();
     } catch (e) {
-      changes.forEach((c) => setLocal(pid, c.day, item, !c.done));
-      if (e.code === 'bad_pin') {
-        state.me = null; saveMe();
-        toast('Your PIN changed. Please log in again.');
-      } else {
-        toast("Didn't save: " + e.message);
-      }
+      revert();
+      if (!authFailed(e.code)) toast("Didn't save: " + e.message);
     } finally {
       state.pending--;
+      if (!state.pending) { await loadWeek(); loadBoard(); }
       render();
     }
   }
 
+  function toggle(item) {
+    const day = state.day, k = day + '|' + item, d = state.data;
+    if (!d) return;
+    const on = !d.logSet.has(k);
+    if (on && day > today()) return;
+    if (navigator.vibrate) navigator.vibrate(10);
+    mutate(
+      () => (on ? d.logSet.add(k) : d.logSet.delete(k)),
+      () => (on ? d.logSet.delete(k) : d.logSet.add(k)),
+      () => call('set_log', { p_day: day, p_item: item, p_done: on }),
+    );
+  }
+
+  function saveMiles(raw) {
+    const d = state.data, day = state.day;
+    if (!d) return;
+    const v = raw === '' ? 0 : Number(raw);
+    if (!isFinite(v) || v < 0 || v > 100) { toast(ERRORS.bad_miles); render(); return; }
+    const old = d.milesMap[day] || 0;
+    if (v === old) return;
+    // Logging miles also checks off "Run" for that day, if running is a goal.
+    const markRun = v > 0 && d.goals && d.goals.run > 0 && !has(day, 'run');
+    mutate(
+      () => { if (v) d.milesMap[day] = v; else delete d.milesMap[day]; if (markRun) d.logSet.add(day + '|run'); },
+      () => { if (old) d.milesMap[day] = old; else delete d.milesMap[day]; if (markRun) d.logSet.delete(day + '|run'); },
+      async () => {
+        await call('set_miles', { p_day: day, p_miles: v });
+        if (markRun) await call('set_log', { p_day: day, p_item: 'run', p_done: true });
+      },
+    );
+  }
+
+  // ---------- Goals dialog ----------
+  function openGoals() {
+    const g = state.data.goals || {};
+    const w = state.week;
+    $('#goalsTitle').textContent = `Goals · Week ${weekNum(w)}`;
+    $('#goalsSub').textContent = `${fmt(w, SHORT)} – ${fmt(addDays(w, 6), SHORT)}. Days per week, copied from your plan.`;
+    $('#goalsFields').innerHTML = CATS.map((c) => `
+      <div class="stepper" data-goal="${c.goal}">
+        <span>${esc(c.label)}${c.weekly ? 's' : ''}</span>
+        <button type="button" class="icon" data-d="-1" aria-label="Less">−</button>
+        <output>${g[c.goal] || 0}</output>
+        <button type="button" class="icon" data-d="1" aria-label="More">+</button>
+      </div>`).join('') + `
+      <label class="stepper mi"><span>Weekly mileage</span>
+        <input id="goalMiles" type="number" inputmode="decimal" min="0" max="300" step="0.5" value="${Number(g.mileage) || 0}">
+        <span class="muted">mi</span></label>`;
+    $('#goalsFields').querySelectorAll('.stepper[data-goal] button').forEach((b) => b.onclick = () => {
+      const o = b.parentElement.querySelector('output');
+      o.textContent = Math.max(0, Math.min(7, Number(o.textContent) + Number(b.dataset.d)));
+    });
+    $('#goalsErr').textContent = '';
+    $('#goalsDlg').showModal();
+  }
+
+  $('#goalsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = {};
+    document.querySelectorAll('#goalsFields .stepper[data-goal]').forEach((s) => {
+      v[s.dataset.goal] = Number(s.querySelector('output').textContent);
+    });
+    const miles = Number($('#goalMiles').value || 0);
+    if (!isFinite(miles) || miles < 0 || miles > 300) { $('#goalsErr').textContent = ERRORS.bad_goals; return; }
+    const btn = $('#goalsForm .primary');
+    btn.disabled = true;
+    try {
+      await call('set_goals', {
+        p_week: state.week, p_core: v.core, p_run: v.run, p_drills: v.drills, p_strides: v.strides,
+        p_lifting: v.lifting, p_xt: v.xt, p_workouts: v.workouts, p_mileage: miles,
+      });
+      $('#goalsDlg').close();
+      toast('Goals saved.');
+      await loadWeek();
+      loadBoard().then(render);
+      render();
+    } catch (err) {
+      if (!authFailed(err.code)) $('#goalsErr').textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---------- Login / account ----------
   function openLogin() {
     if (!state.people.length) { toast('Still loading, try again in a second.'); return; }
     const sel = $('#loginName');
@@ -350,7 +422,7 @@
     e.preventDefault();
     const id = $('#loginName').value, pin = $('#loginPin').value.trim();
     if (!/^\d{4}$/.test(pin)) { $('#loginErr').textContent = ERRORS.invalid; return; }
-    const btn = e.submitter || $('#loginForm .primary');
+    const btn = $('#loginForm .primary');
     btn.disabled = true;
     try {
       const r = await rpc('verify_pin', { p_person: id, p_pin: pin });
@@ -360,7 +432,9 @@
       localStorage.setItem('wl_last', id);
       $('#loginDlg').close();
       state.view = 'log';
-      initPosition();
+      selectWeek(mondayOf(today()));
+      render();
+      await loadWeek();
       render();
     } catch (err) {
       $('#loginErr').textContent = err.message;
@@ -387,7 +461,7 @@
   });
 
   $('#logoutBtn').onclick = () => {
-    state.me = null; saveMe();
+    state.me = null; state.data = null; saveMe();
     $('#accountDlg').close();
     render();
   };
@@ -402,8 +476,10 @@
   document.querySelectorAll('dialog [data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
   document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
     state.view = b.dataset.view;
+    history.replaceState(null, '', state.view === 'board' ? '#board' : location.pathname + location.search);
     render();
     window.scrollTo(0, 0);
+    if (state.view === 'board') loadBoard().then(render);
   });
 
   // ---------- Toast / banner ----------
@@ -414,23 +490,32 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 3000);
   }
-  function banner(msg) {
-    const b = $('#banner');
-    b.textContent = msg; b.hidden = !msg;
-  }
+  function banner(msg) { const b = $('#banner'); b.textContent = msg; b.hidden = !msg; }
 
   // ---------- Start ----------
-  if (!configured) {
-    banner('Setup needed: paste your Supabase URL and key into config.js.');
-    return;
+  async function start() {
+    if (!configured) { banner('Setup needed: paste your Supabase URL and key into config.js.'); return; }
+    render();
+    try {
+      const [season, people] = await Promise.all([rpc('season_info'), api('people?select=id,name&order=sort.asc,name.asc')]);
+      state.season = season;
+      state.people = people;
+      if (state.me && !people.some((p) => p.id === state.me.id)) { state.me = null; saveMe(); }
+    } catch (e) {
+      banner("Couldn't reach the server: " + e.message);
+      return;
+    }
+    selectWeek(mondayOf(today()));
+    render();
+    await refreshAll();
+
+    let lastDay = today();
+    setInterval(() => { if (!document.hidden && !state.pending) refreshAll(); }, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      if (today() !== lastDay) { lastDay = today(); selectWeek(mondayOf(today())); }
+      refreshAll();
+    });
   }
-  initPosition();
-  render();
-  refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 60000);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
-    if (today() !== state.lastToday) { state.lastToday = today(); initPosition(); }
-    refresh();
-  });
+  start();
 })();
