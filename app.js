@@ -48,6 +48,8 @@
     me: loadMe(),            // { id, pin }
     view: location.hash === '#board' ? 'board' : 'log',
     people: [],
+    teams: [],               // [{ id, name }]
+    boardTab: 'all',         // 'all' or a team id
     season: null,            // { season_start, season_end, today }
     board: null,
     boardAt: null,
@@ -274,35 +276,87 @@
     $('#nextW').onclick = () => { selectWeek(addDays(state.week, 7)); render(); loadWeek().then(render); };
   }
 
+  const TEAM_COLORS = ['#5cc8ff', '#f472b6', '#facc15', '#4ade80', '#a78bfa', '#fb923c'];
+  const teamColor = (id) => {
+    const i = state.teams.findIndex((t) => t.id === id);
+    return i < 0 ? 'transparent' : TEAM_COLORS[i % TEAM_COLORS.length];
+  };
+
+  // Sort by total (then this week, then name) and give tied totals the same rank.
+  function ranked(list, name) {
+    const rows = [...list].sort((a, b) => b.total - a.total || b.this_week - a.this_week || name(a).localeCompare(name(b)));
+    let rank = 0, prev = null;
+    rows.forEach((r, i) => { if (r.total !== prev) { rank = i + 1; prev = r.total; } r.rank = rank; });
+    return rows;
+  }
+
+  const wkCell = (n) => `<span class="wk ${n > 0 ? 'plus' : n < 0 ? 'minus' : ''}">${signed(n)}</span>`;
+  const medal = (r) => (r.rank <= 3 && r.total > 0 ? 'r' + r.rank : '');
+
   function renderBoard() {
     const el = $('#view-board');
     if (!state.board) { el.innerHTML = `<div class="empty"><p class="muted">Loading…</p></div>`; return; }
-    const rows = [...state.board].sort((a, b) => b.total - a.total || b.this_week - a.this_week ||
-      a.display_name.localeCompare(b.display_name));
-    let rank = 0, prev = null;
-    rows.forEach((r, i) => { if (r.total !== prev) { rank = i + 1; prev = r.total; } r.rank = rank; });
 
     const t = today(), s = state.season;
     const sub = s && t < s.season_start
       ? `Starts ${fmt(s.season_start, { weekday: 'short', month: 'short', day: 'numeric' })}`
       : s ? `Week ${weekNum(mondayOf(t))}` : '';
+    const teams = state.teams;
+    if (state.boardTab !== 'all' && !teams.some((x) => x.id === state.boardTab)) state.boardTab = 'all';
 
-    el.innerHTML = `
+    let h = `
       <div class="boardhead">
         <div><h2>Standings</h2><div class="sub">${esc(sub)}</div></div>
         <button class="icon" id="refreshBtn" aria-label="Refresh">↻</button>
-      </div>
+      </div>`;
+
+    // Team vs team: sum of members' points.
+    if (teams.length) {
+      const teamRows = ranked(teams.map((tm) => {
+        const members = state.board.filter((r) => r.team_id === tm.id);
+        return {
+          ...tm, count: members.length,
+          total: members.reduce((a, r) => a + r.total, 0),
+          this_week: members.reduce((a, r) => a + r.this_week, 0),
+        };
+      }), (r) => r.name);
+      const mine = state.board.find((r) => r.pid === state.me?.id)?.team_id;
+      h += `<h3>Teams</h3>
+        <div class="board-cols"><span>Team</span><span>Week</span><span>Total</span></div>
+        <ol class="board teams">${teamRows.map((r) => `
+          <li class="${r.id === mine ? 'me' : ''} ${medal(r)}" style="--team:${teamColor(r.id)}">
+            <span class="rank">${r.rank}</span>
+            <span class="who">${esc(r.name)}<span class="count">${r.count} ${r.count === 1 ? 'person' : 'people'}</span></span>
+            ${wkCell(r.this_week)}
+            <span class="pts">${signed(r.total)}</span>
+          </li>`).join('')}
+        </ol>
+        <h3>Individuals</h3>
+        <div class="seg" role="tablist">
+          <button role="tab" data-tab="all" class="${state.boardTab === 'all' ? 'active' : ''}">Overall</button>
+          ${teams.map((tm) => `<button role="tab" data-tab="${esc(tm.id)}" class="${state.boardTab === tm.id ? 'active' : ''}"
+            style="--team:${teamColor(tm.id)}"><i class="dot"></i>${esc(tm.name)}</button>`).join('')}
+        </div>`;
+    }
+
+    const list = state.boardTab === 'all' ? state.board : state.board.filter((r) => r.team_id === state.boardTab);
+    const rows = ranked(list, (r) => r.display_name);
+    const showDots = teams.length && state.boardTab === 'all';
+    h += `
       <div class="board-cols"><span>Name</span><span>Week</span><span>Total</span></div>
       <ol class="board">${rows.map((r) => `
-        <li class="${r.pid === state.me?.id ? 'me' : ''} ${r.rank <= 3 && r.total > 0 ? 'r' + r.rank : ''}">
+        <li class="${r.pid === state.me?.id ? 'me' : ''} ${medal(r)}">
           <span class="rank">${r.rank}</span>
-          <span class="who">${esc(r.display_name)}</span>
-          <span class="wk ${r.this_week > 0 ? 'plus' : r.this_week < 0 ? 'minus' : ''}">${signed(r.this_week)}</span>
+          <span class="who">${showDots && r.team_id ? `<i class="dot" style="--team:${teamColor(r.team_id)}"></i>` : ''}${esc(r.display_name)}</span>
+          ${wkCell(r.this_week)}
           <span class="pts">${signed(r.total)}</span>
         </li>`).join('')}
       </ol>
       ${rows.length ? '' : '<p class="muted center">No one here yet.</p>'}
       <p class="muted center small">Updated ${state.boardAt ? state.boardAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</p>`;
+
+    el.innerHTML = h;
+    el.querySelectorAll('.seg button').forEach((b) => b.onclick = () => { state.boardTab = b.dataset.tab; render(); });
     $('#refreshBtn').onclick = () => loadBoard().then(render);
   }
 
@@ -497,7 +551,12 @@
     if (!configured) { banner('Setup needed: paste your Supabase URL and key into config.js.'); return; }
     render();
     try {
-      const [season, people] = await Promise.all([rpc('season_info'), api('people?select=id,name&order=sort.asc,name.asc')]);
+      const [season, people, teams] = await Promise.all([
+        rpc('season_info'),
+        api('people?select=id,name&order=sort.asc,name.asc'),
+        api('teams?select=id,name&order=sort.asc,name.asc').catch(() => []), // before v3_teams.sql: no teams
+      ]);
+      state.teams = teams;
       state.season = season;
       state.people = people;
       if (state.me && !people.some((p) => p.id === state.me.id)) { state.me = null; saveMe(); }
