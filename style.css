@@ -238,7 +238,7 @@ dialog label.stepper input { margin: 0; letter-spacing: normal; text-align: righ
 .board.teams li { border-left: 4px solid var(--team); }
 .board.teams li.me { border-left-color: var(--team); }
 .board .count { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
-.dot {
+.tdot {
   display: inline-block; width: 9px; height: 9px; border-radius: 50%;
   background: var(--team); margin-right: 8px; vertical-align: 1px; flex: none;
 }

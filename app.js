@@ -335,7 +335,7 @@
         <div class="seg" role="tablist">
           <button role="tab" data-tab="all" class="${state.boardTab === 'all' ? 'active' : ''}">Overall</button>
           ${teams.map((tm) => `<button role="tab" data-tab="${esc(tm.id)}" class="${state.boardTab === tm.id ? 'active' : ''}"
-            style="--team:${teamColor(tm.id)}"><i class="dot"></i>${esc(tm.name)}</button>`).join('')}
+            style="--team:${teamColor(tm.id)}"><i class="tdot"></i>${esc(tm.name)}</button>`).join('')}
         </div>`;
     }
 
@@ -347,7 +347,7 @@
       <ol class="board">${rows.map((r) => `
         <li class="${r.pid === state.me?.id ? 'me' : ''} ${medal(r)}">
           <span class="rank">${r.rank}</span>
-          <span class="who">${showDots && r.team_id ? `<i class="dot" style="--team:${teamColor(r.team_id)}"></i>` : ''}${esc(r.display_name)}</span>
+          <span class="who">${showDots && r.team_id ? `<i class="tdot" style="--team:${teamColor(r.team_id)}"></i>` : ''}${esc(r.display_name)}</span>
           ${wkCell(r.this_week)}
           <span class="pts">${signed(r.total)}</span>
         </li>`).join('')}
