@@ -47,7 +47,7 @@ On iPhone: open in Safari → Share → **Add to Home Screen**.
 
 ## Common changes
 
-**Teams** (team score = sum of its members' points):
+**Teams** (scored like an XC meet: everyone on a team is placed by points, a team's score is the sum of its top 5 places, lowest wins; people with no team aren't placed):
 ```sql
 update teams set name = 'Wolves' where id = 'team1';                 -- rename
 insert into teams (id, name, sort) values ('team3', 'Team 3', 3);    -- add a team

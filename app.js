@@ -48,7 +48,7 @@
   // ---------- State ----------
   const state = {
     me: loadMe(),            // { id, pin }
-    view: location.hash === '#board' ? 'board' : 'log',
+    view: ['#board', '#info'].includes(location.hash) ? location.hash.slice(1) : 'log',
     people: [],
     teams: [],               // [{ id, name }]
     boardTab: 'all',         // 'all' or a team id
@@ -151,9 +151,10 @@
   function render() {
     $('#view-log').hidden = state.view !== 'log';
     $('#view-board').hidden = state.view !== 'board';
+    $('#view-info').hidden = state.view !== 'info';
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === state.view));
     $('#userBtn').textContent = state.me ? (myName() || 'Account') : 'Log in';
-    if (state.view === 'log') renderLog(); else renderBoard();
+    if (state.view === 'log') renderLog(); else if (state.view === 'board') renderBoard();
   }
 
   const signed = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
@@ -278,6 +279,7 @@
     $('#nextW').onclick = () => { selectWeek(addDays(state.week, 7)); render(); loadWeek().then(render); };
   }
 
+  const XC_SCORERS = 5; // places that count toward a team's score
   const TEAM_COLORS = ['#5cc8ff', '#f472b6', '#facc15', '#4ade80', '#a78bfa', '#fb923c'];
   const teamColor = (id) => {
     const i = state.teams.findIndex((t) => t.id === id);
@@ -312,27 +314,42 @@
         <button class="icon" id="refreshBtn" aria-label="Refresh">↻</button>
       </div>`;
 
-    // Team vs team: sum of members' points.
+    // Team vs team, scored like a cross-country meet: rank everyone on a team
+    // by points (ties share a place), a team's score is the sum of its top 5
+    // places, and the lowest score wins. People without a team don't take a place.
     if (teams.length) {
-      const teamRows = ranked(teams.map((tm) => {
+      const xc = (key) => {
+        const runners = state.board.filter((r) => teams.some((tm) => tm.id === r.team_id))
+          .sort((a, b) => b[key] - a[key]);
+        const place = new Map();
+        runners.forEach((r, i) => place.set(r.pid, i && r[key] === runners[i - 1][key] ? place.get(runners[i - 1].pid) : i + 1));
+        const score = {};
+        for (const tm of teams) {
+          score[tm.id] = runners.filter((r) => r.team_id === tm.id).slice(0, XC_SCORERS)
+            .reduce((a, r) => a + place.get(r.pid), 0);
+        }
+        return score;
+      };
+      const total = xc('total'), week = xc('this_week');
+      const teamRows = teams.map((tm) => {
         const members = state.board.filter((r) => r.team_id === tm.id);
-        return {
-          ...tm, count: members.length,
-          total: members.reduce((a, r) => a + r.total, 0),
-          this_week: members.reduce((a, r) => a + r.this_week, 0),
-        };
-      }), (r) => r.name);
+        return { ...tm, count: members.length, score: total[tm.id], week: week[tm.id],
+                 pts: members.reduce((a, r) => a + r.total, 0) };
+      }).sort((a, b) => a.score - b.score || a.week - b.week || a.name.localeCompare(b.name));
+      teamRows.forEach((r, i) => { r.rank = i && r.score === teamRows[i - 1].score ? teamRows[i - 1].rank : i + 1; });
+      const started = state.board.some((r) => r.total !== 0);
       const mine = state.board.find((r) => r.pid === state.me?.id)?.team_id;
       h += `<h3>Teams</h3>
-        <div class="board-cols"><span>Team</span><span>Week</span><span>Total</span></div>
+        <div class="board-cols"><span>Team</span><span>Week</span><span>Score</span></div>
         <ol class="board teams">${teamRows.map((r) => `
-          <li class="${r.id === mine ? 'me' : ''} ${medal(r)}" style="--team:${teamColor(r.id)}">
+          <li class="${r.id === mine ? 'me' : ''} ${started && r.rank <= 3 ? 'r' + r.rank : ''}" style="--team:${teamColor(r.id)}">
             <span class="rank">${r.rank}</span>
-            <span class="who">${esc(r.name)}<span class="count">${r.count} ${r.count === 1 ? 'person' : 'people'}</span></span>
-            ${wkCell(r.this_week)}
-            <span class="pts">${signed(r.total)}</span>
+            <span class="who">${esc(r.name)}<span class="count">${r.count} ${r.count === 1 ? 'person' : 'people'} · ${signed(r.pts)} pts</span></span>
+            <span class="wk">${r.week}</span>
+            <span class="pts">${r.score}</span>
           </li>`).join('')}
         </ol>
+        <p class="muted small center">Scored like an XC meet: add up your team's top ${XC_SCORERS} places. Lowest score wins.</p>
         <h3>Individuals</h3>
         <div class="seg" role="tablist">
           <button role="tab" data-tab="all" class="${state.boardTab === 'all' ? 'active' : ''}">Overall</button>
@@ -539,7 +556,7 @@
   document.querySelectorAll('dialog [data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
   document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
     state.view = b.dataset.view;
-    history.replaceState(null, '', state.view === 'board' ? '#board' : location.pathname + location.search);
+    history.replaceState(null, '', state.view === 'log' ? location.pathname + location.search : '#' + state.view);
     render();
     window.scrollTo(0, 0);
     if (state.view === 'board') loadBoard().then(render);

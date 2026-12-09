@@ -12,7 +12,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <title>Winter Training Log</title>
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <header class="top">
@@ -25,6 +25,44 @@
   <main>
     <section id="view-log" class="view"></section>
     <section id="view-board" class="view" hidden></section>
+    <section id="view-info" class="view info" hidden>
+      <h2>Welcome to the Winter Training Log 2026!</h2>
+      <p>Each week, take the information from Heinz's packet and input everything into your weekly goals. Then, each day you can log what you do, and will be rewarded with points accordingly. Please be honest, and use your own discretion when logging activities. I've tried my best to make this as fair as possible, but if you have any questions or concerns, please let me know.</p>
+
+      <h3>Possible questions</h3>
+      <details>
+        <summary>What's on the line?</summary>
+        <p>I've talked with a few guys and the idea of a team dinner at Olive Garden when we all get back. I'm going to get into contact with Heinz about possibly using the P-Card to pay for the winning team's meals. I'll let you know.</p>
+      </details>
+      <details>
+        <summary>How is this scored?</summary>
+        <p>We are going to score it like a cross country meet. We have enough guys for 4 teams of 5. For example, if you score the most points over break and get 1st place, you'll score 1 point for your team. Lowest team score wins.</p>
+      </details>
+      <details>
+        <summary>Do I get more points for doubling?</summary>
+        <p>To keep things fair, I am counting points for each day ran rather than each run, as not everyone wants to/is supposed to double. Running any amount any day counts as a day ran.</p>
+      </details>
+      <details>
+        <summary>What about cross training days?</summary>
+        <p>There's a separate box for cross training, and these count just as much as a run. I've capped the amount of cross training and running days you can log at 7 (combined).</p>
+      </details>
+      <details>
+        <summary>What if I can't lift?</summary>
+        <p>Lifting over break can be hard, so you won't lose any points for missing it. If you do the bodyweight circuit instead, go ahead and log it as a lift.</p>
+      </details>
+      <details>
+        <summary>What if I get injured?</summary>
+        <p>I don't want a whole team to lose because someone gets injured, so if this happens, we'll figure out a solution.</p>
+      </details>
+      <details>
+        <summary>How did teams get picked?</summary>
+        <p>I used a random generator.</p>
+      </details>
+      <details>
+        <summary>Why is Ludin in here?</summary>
+        <p>Don't worry, he isn't on a team. He can't hurt you.</p>
+      </details>
+    </section>
   </main>
 
   <nav class="tabs">
@@ -35,6 +73,10 @@
     <button data-view="board">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21V11M16 21V7M12 21V3M4 21h16"/></svg>
       Leaderboard
+    </button>
+    <button data-view="info">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
+      Info
     </button>
   </nav>
 
@@ -89,7 +131,7 @@
 
   <div id="toast" role="status" hidden></div>
 
-  <script src="config.js?v=6"></script>
-  <script src="app.js?v=6"></script>
+  <script src="config.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
