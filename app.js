@@ -52,6 +52,7 @@
     people: [],
     teams: [],               // [{ id, name }]
     boardTab: 'all',         // 'all' or a team id
+    realNames: localStorage.getItem('wl_real') === '1', // leaderboard shows real names instead of usernames
     season: null,            // { season_start, season_end, today }
     board: null,
     boardAt: null,
@@ -67,6 +68,11 @@
     else localStorage.removeItem('wl_me');
   }
   const myName = () => state.people.find((p) => p.id === state.me?.id)?.name || '';
+  // Leaderboard name: username, or real name when the toggle is on.
+  const boardName = (r) => {
+    const p = state.people.find((x) => x.id === r.pid);
+    return (state.realNames && p?.real_name) || r.display_name;
+  };
 
   // ---------- Supabase ----------
   const configured = !!(CFG.SUPABASE_URL && CFG.SUPABASE_KEY &&
@@ -305,13 +311,17 @@
     const sub = s && t < s.season_start
       ? `Starts ${fmt(s.season_start, { weekday: 'short', month: 'short', day: 'numeric' })}`
       : s ? `Week ${weekNum(mondayOf(t))}` : '';
-    const teams = state.teams;
+    // Only show teams that have people on them.
+    const teams = state.teams.filter((tm) => state.board.some((r) => r.team_id === tm.id));
     if (state.boardTab !== 'all' && !teams.some((x) => x.id === state.boardTab)) state.boardTab = 'all';
 
     let h = `
       <div class="boardhead">
         <div><h2>Standings</h2><div class="sub">${esc(sub)}</div></div>
-        <button class="icon" id="refreshBtn" aria-label="Refresh">↻</button>
+        <div class="row-btns">
+          <button class="ghost small-btn ${state.realNames ? 'on' : ''}" id="realBtn" aria-pressed="${state.realNames}">Real names</button>
+          <button class="icon" id="refreshBtn" aria-label="Refresh">↻</button>
+        </div>
       </div>`;
 
     // Team vs team, scored like a cross-country meet: rank everyone on a team
@@ -359,14 +369,14 @@
     }
 
     const list = state.boardTab === 'all' ? state.board : state.board.filter((r) => r.team_id === state.boardTab);
-    const rows = ranked(list, (r) => r.display_name);
+    const rows = ranked(list, boardName);
     const showDots = teams.length && state.boardTab === 'all';
     h += `
       <div class="board-cols"><span>Name</span><span>Week</span><span>Total</span></div>
       <ol class="board">${rows.map((r) => `
         <li class="${r.pid === state.me?.id ? 'me' : ''} ${medal(r)}">
           <span class="rank">${r.rank}</span>
-          <span class="who">${showDots && r.team_id ? `<i class="tdot" style="--team:${teamColor(r.team_id)}"></i>` : ''}${esc(r.display_name)}</span>
+          <span class="who">${showDots && r.team_id ? `<i class="tdot" style="--team:${teamColor(r.team_id)}"></i>` : ''}${esc(boardName(r))}</span>
           ${wkCell(r.this_week)}
           <span class="pts">${signed(r.total)}</span>
         </li>`).join('')}
@@ -377,6 +387,11 @@
     el.innerHTML = h;
     el.querySelectorAll('.seg button').forEach((b) => b.onclick = () => { state.boardTab = b.dataset.tab; render(); });
     $('#refreshBtn').onclick = () => loadBoard().then(render);
+    $('#realBtn').onclick = () => {
+      state.realNames = !state.realNames;
+      localStorage.setItem('wl_real', state.realNames ? '1' : '0');
+      render();
+    };
   }
 
   // ---------- Actions ----------
@@ -490,7 +505,10 @@
   function openLogin() {
     if (!state.people.length) { toast('Still loading, try again in a second.'); return; }
     const sel = $('#loginName');
-    sel.innerHTML = state.people.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    // Sorted by real name, showing "Real name (username)" so people can find themselves.
+    const label = (p) => (p.real_name && p.real_name !== p.name ? `${p.real_name} (${p.name})` : p.name);
+    sel.innerHTML = [...state.people].sort((a, b) => (a.real_name || a.name).localeCompare(b.real_name || b.name))
+      .map((p) => `<option value="${esc(p.id)}">${esc(label(p))}</option>`).join('');
     const last = localStorage.getItem('wl_last');
     if (last && state.people.some((p) => p.id === last)) sel.value = last;
     $('#loginPin').value = '';
@@ -579,7 +597,8 @@
     try {
       const [season, people, teams] = await Promise.all([
         rpc('season_info'),
-        api('people?select=id,name&order=sort.asc,name.asc'),
+        api('people?select=id,name,real_name&order=sort.asc,name.asc')
+          .catch(() => api('people?select=id,name&order=sort.asc,name.asc')), // before v5 SQL runs
         api('teams?select=id,name&order=sort.asc,name.asc').catch(() => []), // before v3_teams.sql: no teams
       ]);
       state.teams = teams;
