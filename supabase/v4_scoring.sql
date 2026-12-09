@@ -3,7 +3,7 @@
 --
 -- Points per day done (capped at the goal):
 --   Days run +3, Cross-training +3, Workout +2, Lifting +2, Core/Drills/Strides +1
--- Weekly mileage goal reached: +5
+-- Weekly mileage goal reached: +5 (no penalty for missing it)
 -- Every missed day: −1, except Lifting (no penalty)
 -- Days run + Cross-training goals together can't be more than 7.
 
@@ -66,9 +66,7 @@ begin
   if coalesce(g.mileage, 0) > 0 then
     select coalesce(sum(m.miles), 0) into total_miles from public.miles m
       where m.person_id = p_person and m.day between p_week and wk_end;
-    if total_miles >= g.mileage then earned := earned + 5;
-    elsif over then missed := missed + 1;
-    end if;
+    if total_miles >= g.mileage then earned := earned + 5; end if;  -- no penalty for missing it
   end if;
 end $$;
 

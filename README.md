@@ -39,7 +39,7 @@ On iPhone: open in Safari → Share → **Add to Home Screen**.
 ## Scoring (done in the database)
 - Points per day done, capped at the goal: Days run +3, Cross-training +3, Workout +2, Lifting +2, Core / Form drills / Strides +1.
 - Weekly mileage goal reached: +5.
-- Each missed day is −1, except Lifting (no penalty). Missing the mileage goal is −1.
+- Each missed day is −1, except Lifting (no penalty). Missing the mileage goal costs nothing.
 - A goal of 7 days: each missed day counts right after midnight.
 - A goal under 7 (and workouts): the shortfall counts when the week ends.
 - Days run + Cross-training goals together can't be more than 7.

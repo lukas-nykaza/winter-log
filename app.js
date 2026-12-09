@@ -416,7 +416,7 @@
     const g = state.data.goals || {};
     const w = state.week;
     $('#goalsTitle').textContent = `Goals · Week ${weekNum(w)}`;
-    $('#goalsSub').textContent = `${fmt(w, SHORT)} – ${fmt(addDays(w, 6), SHORT)}. Days per week. A missed day is −1 (lifting: no penalty). Mileage goal: +5.`;
+    $('#goalsSub').textContent = `${fmt(w, SHORT)} – ${fmt(addDays(w, 6), SHORT)}. Days per week. A missed day is −1 (lifting: no penalty). Mileage goal: +5, no penalty if missed.`;
     $('#goalsFields').innerHTML = CATS.map((c) => `
       <div class="stepper" data-goal="${c.goal}">
         <span>${esc(c.label)} <small class="muted">+${c.pts}</small></span>
