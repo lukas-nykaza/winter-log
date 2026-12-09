@@ -5,13 +5,14 @@
 
   // Day-count categories. `goal` = the field name in the goals table.
   const CATS = [
-    { key: 'core',    goal: 'core',     label: 'Core' },
-    { key: 'run',     goal: 'run',      label: 'Run' },
-    { key: 'drills',  goal: 'drills',   label: 'Form drills' },
-    { key: 'strides', goal: 'strides',  label: 'Strides' },
-    { key: 'lifting', goal: 'lifting',  label: 'Lifting' },
-    { key: 'xt',      goal: 'xt',       label: 'Cross-training' },
-    { key: 'workout', goal: 'workouts', label: 'Workout', weekly: true },
+    // pts = points per day done; pen = points lost per missed day.
+    { key: 'core',    goal: 'core',     label: 'Core',           pts: 1, pen: 1 },
+    { key: 'run',     goal: 'run',      label: 'Days run',       pts: 3, pen: 1 },
+    { key: 'drills',  goal: 'drills',   label: 'Form drills',    pts: 1, pen: 1 },
+    { key: 'strides', goal: 'strides',  label: 'Strides',        pts: 1, pen: 1 },
+    { key: 'lifting', goal: 'lifting',  label: 'Lifting',        pts: 2, pen: 0 },
+    { key: 'xt',      goal: 'xt',       label: 'Cross-training', pts: 3, pen: 1 },
+    { key: 'workout', goal: 'workouts', label: 'Workouts',       pts: 2, pen: 1, weekly: true },
   ];
   const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const ERRORS = {
@@ -26,6 +27,7 @@
     too_early: 'You can only set goals for this week and next week.',
     bad_week: 'Not a valid week.',
     bad_goals: 'Goals out of range (days 0–7, miles 0–300).',
+    run_xt_max: 'Days run + cross-training can’t be more than 7.',
   };
 
   const $ = (s) => document.querySelector(s);
@@ -241,7 +243,7 @@
         if (!n) continue;
         any = true;
         const cnt = days.filter((x) => has(x, c.key)).length;
-        const sub = n >= 7 && !c.weekly ? `${cnt}/7 · every day` : `${Math.min(cnt, n)}/${n} this week`;
+        const sub = (n >= 7 && !c.weekly ? `${cnt}/7 · every day` : `${Math.min(cnt, n)}/${n} this week`) + ` · +${c.pts} each`;
         h += itemRow({ key: c.key, label: c.label, sub, on: has(state.day, c.key), disabled: future || pre, complete: cnt >= n });
       }
       // Miles
@@ -250,7 +252,7 @@
       const pct = mg ? Math.min(100, (weekMiles / mg) * 100) : 0;
       h += `<div class="item miles ${mg && weekMiles >= mg ? 'complete' : ''}">
           <span class="txt"><span class="name">Miles</span>
-            <span class="sub">${fmtMi(weekMiles)}${mg ? ` / ${fmtMi(mg)} mi this week` : ' mi this week'}</span>
+            <span class="sub">${fmtMi(weekMiles)}${mg ? ` / ${fmtMi(mg)} mi this week · +5 at goal` : ' mi this week'}</span>
             ${mg ? `<span class="bar"><i style="width:${pct}%"></i></span>` : ''}</span>
           <input id="milesIn" type="number" inputmode="decimal" min="0" max="100" step="0.1" placeholder="0"
             value="${d.milesMap[state.day] ? fmtMi(d.milesMap[state.day]) : ''}" ${future || pre ? 'disabled' : ''} aria-label="Miles today">
@@ -414,10 +416,10 @@
     const g = state.data.goals || {};
     const w = state.week;
     $('#goalsTitle').textContent = `Goals · Week ${weekNum(w)}`;
-    $('#goalsSub').textContent = `${fmt(w, SHORT)} – ${fmt(addDays(w, 6), SHORT)}. Days per week, copied from your plan.`;
+    $('#goalsSub').textContent = `${fmt(w, SHORT)} – ${fmt(addDays(w, 6), SHORT)}. Days per week. A missed day is −1 (lifting: no penalty). Mileage goal: +5.`;
     $('#goalsFields').innerHTML = CATS.map((c) => `
       <div class="stepper" data-goal="${c.goal}">
-        <span>${esc(c.label)}${c.weekly ? 's' : ''}</span>
+        <span>${esc(c.label)} <small class="muted">+${c.pts}</small></span>
         <button type="button" class="icon" data-d="-1" aria-label="Less">−</button>
         <output>${g[c.goal] || 0}</output>
         <button type="button" class="icon" data-d="1" aria-label="More">+</button>
@@ -427,7 +429,14 @@
         <span class="muted">mi</span></label>`;
     $('#goalsFields').querySelectorAll('.stepper[data-goal] button').forEach((b) => b.onclick = () => {
       const o = b.parentElement.querySelector('output');
-      o.textContent = Math.max(0, Math.min(7, Number(o.textContent) + Number(b.dataset.d)));
+      const goal = b.parentElement.dataset.goal;
+      let max = 7;
+      if (goal === 'run' || goal === 'xt') {
+        // Days run + cross-training together can't pass 7.
+        const other = $(`#goalsFields .stepper[data-goal="${goal === 'run' ? 'xt' : 'run'}"] output`);
+        max = 7 - Number(other.textContent);
+      }
+      o.textContent = Math.max(0, Math.min(max, Number(o.textContent) + Number(b.dataset.d)));
     });
     $('#goalsErr').textContent = '';
     $('#goalsDlg').showModal();
