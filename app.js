@@ -287,9 +287,12 @@
 
   const XC_SCORERS = 5; // places that count toward a team's score
   const TEAM_COLORS = ['#5cc8ff', '#f472b6', '#facc15', '#4ade80', '#a78bfa', '#fb923c'];
+  // Teams named after a color get that color; others get one from the list.
+  const NAMED_COLORS = { red: '#f87171', blue: '#5cc8ff', green: '#4ade80', yellow: '#facc15', purple: '#a78bfa', orange: '#fb923c', pink: '#f472b6' };
   const teamColor = (id) => {
     const i = state.teams.findIndex((t) => t.id === id);
-    return i < 0 ? 'transparent' : TEAM_COLORS[i % TEAM_COLORS.length];
+    if (i < 0) return 'transparent';
+    return NAMED_COLORS[state.teams[i].name.trim().toLowerCase()] || TEAM_COLORS[i % TEAM_COLORS.length];
   };
 
   // Sort by total (then this week, then name) and give tied totals the same rank.
